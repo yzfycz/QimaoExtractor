@@ -1,0 +1,20 @@
+# Nuitka 打包工具所需依赖
+# 注意：这些依赖仅用于打包，运行时会自动包含在exe中
+
+# 核心打包工具
+nuitka>=1.8.4
+
+# 图像处理（用于生成图标）
+Pillow>=9.0.0
+
+# 可选：如果需要更高级的编译优化
+# pyinstaller>=5.0  # 作为备用打包工具
+
+# 开发工具（可选）
+# colorama>=0.4.4  # 彩色输出支持
+# tqdm>=4.64.0     # 进度条显示
+
+# 注意事项：
+# 1. 确保已安装 Microsoft Visual C++ Build Tools 或 MinGW
+# 2. Python 3.13 需要对应的编译器支持
+# 3. wxPython 和 requests 等运行时依赖会自动打包
