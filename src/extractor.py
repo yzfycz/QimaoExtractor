@@ -41,40 +41,61 @@ class LinkExtractor:
         }
 
     def generate_page_url(self, base_url, page_num):
-        """生成指定页码的URL"""
+        """生成指定页码的URL
+
+        支持七猫网站所有排序方式的URL格式：
+        - 按点击量: ...-数字-click-页码/
+        - 按总字数: ...-数字-words_num-页码/
+        - 最近更新: ...-数字-update_time-页码/
+        - 按收藏数: ...-数字-favorite_uv-页码/
+        - 简化格式: ...-排序方式-页码/
+        """
         base = base_url.strip()
         if not base.endswith('/'):
             base += '/'
 
-        # 支持多种URL格式
-        # 格式1: /shuku/a-206-a-a-a-a-1-click-{page}/
-        # 格式2: /shuku/a-206-a-a-a-a-click-{page}/
-
-        # 尝试匹配格式1: ...-数字-click-数字/
-        pattern1 = r'^(.*?)-(\d+)-click-(\d+)(?:/)?$'
-        match1 = re.match(pattern1, base.rstrip('/'))
-        if match1:
-            # 格式1: 保持中间的数字，修改最后的页码
-            base_part = f"{match1.group(1)}-{match1.group(2)}-click-{page_num}/"
+        # 优先级1: 通用格式 -数字-排序方式-页码/
+        # 支持: click, update_time, words_num, favorite_uv
+        pattern_general = r'^(.*?)-(\d+)-(click|update_time|words_num|favorite_uv)-(\d+)(?:/)?$'
+        match_general = re.match(pattern_general, base.rstrip('/'))
+        if match_general:
+            # 保持所有参数，只替换最后的页码
+            base_part = f"{match_general.group(1)}-{match_general.group(2)}-{match_general.group(3)}-{page_num}/"
+            self.logger.debug(f"通用格式匹配: {base.rstrip('/')} -> {base_part.strip('/')}")
             return base_part
 
-        # 尝试匹配格式2: ...-click-数字/
-        pattern2 = r'^(.*?)-click-(\d+)(?:/)?$'
-        match2 = re.match(pattern2, base.rstrip('/'))
-        if match2:
-            # 格式2: 直接修改页码
-            base_part = f"{match2.group(1)}-click-{page_num}/"
+        # 优先级2: 简化格式 -排序方式-页码/
+        # 主要处理 update_time 等简化格式
+        pattern_simple = r'^(.*?)-(click|update_time|words_num|favorite_uv)-(\d+)(?:/)?$'
+        match_simple = re.match(pattern_simple, base.rstrip('/'))
+        if match_simple:
+            # 保持排序方式，替换页码
+            base_part = f"{match_simple.group(1)}-{match_simple.group(2)}-{page_num}/"
+            self.logger.debug(f"简化格式匹配: {base.rstrip('/')} -> {base_part.strip('/')}")
             return base_part
 
-        # 如果没有匹配到任何格式，尝试简单替换
-        if '-click-' in base:
-            # 替换click后面的数字
-            base_part = re.sub(r'-click-\d+', f'-click-{page_num}', base.rstrip('/')) + '/'
+        # 优先级3: 兼容旧的特定格式
+        # ...-数字-click-数字/ 格式（已由通用格式处理，保留作为备用）
+        pattern_legacy = r'^(.*?)-(\d+)-click-(\d+)(?:/)?$'
+        match_legacy = re.match(pattern_legacy, base.rstrip('/'))
+        if match_legacy:
+            base_part = f"{match_legacy.group(1)}-{match_legacy.group(2)}-click-{page_num}/"
+            self.logger.debug(f"兼容格式匹配: {base.rstrip('/')} -> {base_part.strip('/')}")
+            return base_part
+
+        # 优先级4: 最后的备用方案 - 简单替换
+        self.logger.warning(f"未匹配到已知URL格式，尝试简单替换: {base}")
+        if any(sort_type in base for sort_type in ['-click-', '-update_time-', '-words_num-', '-favorite_uv-']):
+            # 尝试替换任何已知的排序方式后的数字
+            base_part = re.sub(r'-(click|update_time|words_num|favorite_uv)-\d+',
+                             lambda m: f"-{m.group(1)}-{page_num}", base.rstrip('/')) + '/'
+            self.logger.info(f"备用方案成功: {base_part.strip('/')}")
             return base_part
         else:
-            # 如果没有click部分，直接添加页码
-            base_part = base.rstrip('/') + f'-{page_num}/'
-            return base_part
+            # 完全未知的格式，返回None让调用者处理
+            error_msg = f"无法识别的URL格式: {base}，支持的排序方式: click, update_time, words_num, favorite_uv"
+            self.logger.error(error_msg)
+            return None
 
     def extract_links_from_page(self, url):
         """从单个页面提取链接"""
@@ -97,26 +118,29 @@ class LinkExtractor:
             self.logger.debug(f"页面请求成功: {url} - 状态码: {response.status_code}, 耗时: {response_time:.3f}s")
             log_web_request(url, "GET", response.status_code, response_time)
 
-            # 使用正则表达式提取链接
-            pattern = r'href="(https://www\.qimao\.com/shuku/\d+/"?)"'
+            # 使用正则表达式提取链接（支持标准格式和异常格式）
+            # 匹配：/shuku/数字/ 和 /shuku/数字_数字/ 格式
+            pattern = r'href="(https://www\.qimao\.com/shuku/\d+(?:_\d+)?/"?)"'
             links = re.findall(pattern, response.text)
             self.logger.debug(f"正则匹配找到 {len(links)} 个原始链接")
 
-            # 去重并清理
-            unique_links = list(set(link.rstrip('"') for link in links))
-            self.logger.debug(f"去重后剩余 {len(unique_links)} 个链接")
+            # 清理并标准化链接格式（保留去重，因为页面内可能有重复）
+            unique_links = []
+            seen_links = set()
 
-            # 过滤掉重复的ID（保留完整的URL）
-            seen_ids = set()
-            final_links = []
-            for link in unique_links:
-                book_id = re.search(r'shuku/(\d+)', link)
-                if book_id and book_id.group(1) not in seen_ids:
-                    seen_ids.add(book_id.group(1))
-                    final_links.append(link)
+            for link in links:
+                clean_link = link.rstrip('"')
+                # 确保链接以/结尾
+                if not clean_link.endswith('/'):
+                    clean_link += '/'
+                # 只在当前页面内去重
+                if clean_link not in seen_links:
+                    seen_links.add(clean_link)
+                    unique_links.append(clean_link)
 
-            self.logger.info(f"页面 {url} 提取完成: 找到 {len(final_links)} 个有效链接")
-            return final_links
+            self.logger.debug(f"页面内去重后剩余 {len(unique_links)} 个链接")
+            self.logger.info(f"页面 {url} 提取完成: 找到 {len(unique_links)} 个有效链接")
+            return unique_links
 
         except Exception as e:
             error_msg = f"提取页面 {url} 失败：{str(e)}"
@@ -127,7 +151,14 @@ class LinkExtractor:
             return []
 
     def detect_max_pages(self, base_url):
-        """检测最大页数"""
+        """检测最大页数
+
+        优化策略：
+        1. 优先从页面导航栏提取最大页码
+        2. 备用方法：检查分页组件存在性
+        3. 最后备用：测试第二页是否存在
+        4. 增强错误处理和日志记录
+        """
         start_time = time.time()
         try:
             self.logger.info(f"开始检测最大页数: {base_url}")
@@ -139,7 +170,7 @@ class LinkExtractor:
             if not url.endswith('/'):
                 url += '/'
 
-            # 获取第一页
+            # 获取第一页内容
             response = requests.get(url, headers=self.get_headers(), timeout=10)
             response_time = time.time() - start_time
             response.encoding = 'utf-8'
@@ -153,50 +184,90 @@ class LinkExtractor:
             self.logger.debug(f"检测页数请求成功: {url} - 耗时: {response_time:.3f}s")
             log_web_request(url, "GET", response.status_code, response_time)
 
-            # 使用更精确的正则表达式匹配页码
-            # 查找所有页码（包括省略号）
-            page_matches = re.findall(r'page-btn num.*?>(\d+|\.\.\.)<', response.text)
-            self.logger.debug(f"正则匹配找到页码元素: {page_matches}")
+            # 方法1: 从页面导航栏提取页码（主要方法）
+            # 匹配七猫分页组件的页码
+            page_patterns = [
+                r'page-btn num.*?>(\d+)<',           # 标准页码按钮
+                r'class="page-btn num[^>]*>(\d+)<',    # 另一种页码格式
+                r'data-page="(\d+)"',                  # data属性页码
+                r'"page":(\d+)',                       # JSON中的页码
+            ]
 
-            # 过滤掉省略号，只取数字页码
-            numeric_pages = [int(page) for page in page_matches if page.isdigit()]
-            self.logger.debug(f"数字页码: {numeric_pages}")
+            all_page_numbers = []
+            for pattern in page_patterns:
+                matches = re.findall(pattern, response.text)
+                all_page_numbers.extend([int(page) for page in matches if page.isdigit()])
 
-            if numeric_pages:
-                # 如果找到数字页码，取最大值
-                max_page_from_nav = max(numeric_pages)
-                self.logger.info(f"通过导航栏检测到最大页数: {max_page_from_nav}")
+            if all_page_numbers:
+                # 去重并排序
+                unique_pages = sorted(list(set(all_page_numbers)))
+                max_page = max(unique_pages)
+                self.logger.info(f"通过导航栏检测到页码: {unique_pages[:10]}{'...' if len(unique_pages) > 10 else ''}，最大页数: {max_page}")
                 if self.on_status:
-                    self.on_status(f"检测完成，最大页数：{max_page_from_nav}")
-                return max_page_from_nav
+                    self.on_status(f"检测完成，最大页数：{max_page}")
+                return max_page
 
-            # 备用方法：检查是否有下一页按钮来判断是否只有一页
-            if 'class="next-btn page-btn txt"' not in response.text:
-                self.logger.info("未找到下一页按钮，判断为单页")
+            # 方法2: 检查分页组件存在性
+            pagination_indicators = [
+                'qm-page-number-list',           # 七猫分页列表
+                'class="next-btn page-btn',      # 下一页按钮
+                'page-btn num',                  # 页码按钮
+                'page-number-item',              # 页码项
+            ]
+
+            has_pagination = any(indicator in response.text for indicator in pagination_indicators)
+
+            if not has_pagination:
+                self.logger.info("未找到分页组件，判断为单页")
                 if self.on_status:
                     self.on_status("检测完成，最大页数：1")
                 return 1
 
-            # 如果仍然找不到，尝试测试第二页是否存在
+            # 方法3: 测试第二页是否存在（备用验证）
             test_url = self.generate_page_url(base_url, 2)
+            if test_url is None:
+                # 如果无法生成第二页URL，可能是格式问题
+                self.logger.warning("无法生成第二页URL，可能是URL格式不支持，默认设为1页")
+                if self.on_status:
+                    self.on_status("检测完成，最大页数：1（URL格式限制）")
+                return 1
+
             self.logger.debug(f"备用方法：测试第二页是否存在: {test_url}")
             try:
                 test_response = requests.get(test_url, headers=self.get_headers(), timeout=5)
-                if test_response.status_code == 200 and 'page-btn num active"' in test_response.text:
-                    self.logger.info("第二页存在，判断最大页数为2")
-                    if self.on_status:
-                        self.on_status("检测完成，最大页数：2")
-                    return 2
+                if test_response.status_code == 200:
+                    # 检查第二页是否真的不同于第一页
+                    if test_response.text != response.text:
+                        # 简单检查：第二页是否包含分页信息
+                        if any(indicator in test_response.text for indicator in pagination_indicators):
+                            self.logger.info("第二页存在且有效，至少有2页")
+                            # 尝试从第二页检测最大页码
+                            page_matches = re.findall(r'page-btn num.*?>(\d+)<', test_response.text)
+                            if page_matches:
+                                max_from_page2 = max([int(p) for p in page_matches if p.isdigit()])
+                                self.logger.info(f"从第二页检测到最大页数: {max_from_page2}")
+                                if self.on_status:
+                                    self.on_status(f"检测完成，最大页数：{max_from_page2}")
+                                return max_from_page2
+                            else:
+                                # 有第二页但无法检测确切页数，保守估计
+                                if self.on_status:
+                                    self.on_status("检测完成，最大页数：2+（无法精确检测）")
+                                return 10  # 保守估计
+                        else:
+                            self.logger.debug("第二页缺少分页组件，可能只有1页")
+                    else:
+                        self.logger.debug("第二页内容与第一页相同，可能只有1页")
                 else:
-                    self.logger.debug(f"第二页测试失败: 状态码 {test_response.status_code}")
+                    self.logger.debug(f"第二页请求失败: 状态码 {test_response.status_code}")
             except Exception as test_error:
                 self.logger.debug(f"第二页测试异常: {test_error}")
 
-            # 如果没有找到分页信息，默认为1页
-            self.logger.warning("未检测到分页信息，使用默认值1")
+            # 如果所有方法都失败，使用保守默认值
+            self.logger.warning("无法精确检测页数，使用默认值10")
             if self.on_status:
-                self.on_status("未检测到分页信息，默认为1页")
-            return 1
+                self.on_status("检测完成，最大页数：10（默认值）")
+            return 10
 
         except Exception as e:
             error_msg = f"检测最大页数失败：{str(e)}"
@@ -204,7 +275,8 @@ class LinkExtractor:
             log_exception(e, f"检测最大页数失败: {base_url}")
             if self.on_error:
                 self.on_error(error_msg)
-            return 1
+            # 出错时返回保守值而不是1，避免低估页数
+            return 10
 
     def start_extraction(self, base_url, start_page, end_page):
         """开始提取"""
@@ -232,23 +304,27 @@ class LinkExtractor:
 
                     # 生成页面URL
                     page_url = self.generate_page_url(base_url, page_num)
+                    if page_url is None:
+                        error_msg = f"无法生成第 {page_num} 页的URL，可能是URL格式不支持: {base_url}"
+                        self.logger.error(error_msg)
+                        # 继续处理下一页而不是全部失败
+                        processed_pages += 1
+                        continue
+
                     self.logger.debug(f"处理第 {page_num}/{total_pages} 页: {page_url}")
 
                     # 提取链接
                     page_links = self.extract_links_from_page(page_url)
 
-                    # 添加到结果中
-                    new_links_count = 0
-                    for link in page_links:
-                        if link not in all_links:
-                            all_links.append(link)
-                            new_links_count += 1
+                    # 直接添加所有链接（去除跨页面去重）
+                    all_links.extend(page_links)
+                    new_links_count = len(page_links)
 
                     processed_pages += 1
 
                     # 记录提取进度
                     log_extraction_progress(processed_pages, total_pages, page_url, page_links)
-                    self.logger.debug(f"页面 {page_num} 提取完成: 找到 {len(page_links)} 个链接，其中 {new_links_count} 个为新链接")
+                    self.logger.debug(f"页面 {page_num} 提取完成: 找到 {len(page_links)} 个链接")
 
                     # 更新进度
                     if self.on_progress:

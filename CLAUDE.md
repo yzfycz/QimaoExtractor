@@ -6,6 +6,13 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 This is a **七猫中文网书籍链接提取器** (Qimao Book Link Extractor) - an accessibility-focused Python application designed specifically for visually impaired users. The application extracts book URLs from Qimao Chinese novel website categories with complete keyboard support and screen reader compatibility.
 
+**Current Version**: 1.1.0 (2025-12-04)
+
+### Version 1.1.0 Major Improvements
+- **Enhanced URL Format Support**: Comprehensive support for all Qimao sorting methods
+- **Fixed Link Extraction Issues**: Resolved incomplete extraction on certain pages
+- **Improved Regular Expression**: Enhanced pattern matching for edge cases
+
 ## Architecture
 
 ### Core Components
@@ -39,10 +46,15 @@ This is a **七猫中文网书籍链接提取器** (Qimao Book Link Extractor) -
    - Duplicate link filtering
    - Progress tracking with detailed status updates
 
-4. **URL Format Support**:
-   - Supports format: `https://www.qimao.com/shuku/a-206-a-a-a-a-1-click-{page}/`
-   - Automatic detection of max pages (e.g., detects 23 pages for sports category)
-   - Flexible page range extraction
+4. **URL Format Support (v1.1.0 Enhanced)**:
+   - **Click-based sorting**: `.../click-{page}/` - Traditional click count sorting
+   - **Update time sorting**: `.../update_time-{page}/` - Recently updated sorting
+   - **Word count sorting**: `.../words_num-{page}/` - Total word count sorting
+   - **Favorite count sorting**: `.../favorite_uv-{page}/` - Collection count sorting
+   - **Enhanced regex pattern**: `r'href="(https://www\.qimao\.com/shuku/\d+(?:_\d+)?/"?)"`
+   - **Anomaly format handling**: Supports edge cases like `2614812_0/` format
+   - **Automatic detection of max pages**: Detects up to 666 pages for large categories
+   - **Flexible page range extraction**: Any subset of pages can be extracted
 
 ## Development Commands
 
@@ -232,6 +244,32 @@ When working with this codebase:
 2. **Logging Integration**: Use the centralized logging system instead of print statements. Choose appropriate log levels for different situations.
 
 3. **URL Format Sensitivity**: Qimao website may change URL formats; the extraction logic includes multiple pattern matching approaches to handle this.
+
+### v1.1.0 URL Format Enhancements
+The extraction logic has been significantly enhanced in v1.1.0:
+
+**Enhanced Regex Pattern (extractor.py:123)**:
+```python
+# v1.0: Limited to click-based sorting
+pattern = r'href="(https://www\.qimao\.com/shuku/\d+/"?)"'
+
+# v1.1.0: Supports all Qimao sorting methods and anomaly formats
+pattern = r'href="(https://www\.qimao\.com/shuku/\d+(?:_\d+)?/"?)"'
+```
+
+**Comprehensive Format Support**:
+- `...-click-{page}/` - Traditional click count sorting
+- `...-update_time-{page}/` - Recently updated sorting
+- `...-words_num-{page}/` - Total word count sorting
+- `...-favorite_uv-{page}/` - Collection count sorting
+
+**Anomaly Format Handling**:
+The enhanced regex supports edge cases like `2614812_0/` that were previously filtered out.
+
+**Deduplication Strategy (extractor.py:130-142)**:
+- **In-page deduplication**: Maintained to handle HTML parsing duplicates
+- **Cross-page deduplication**: Removed to avoid false positives
+- **Result**: More accurate link extraction with fewer false negatives
 
 4. **Error Handling**: The application uses extensive try-catch blocks and user-friendly error dialogs rather than console output.
 

@@ -5,7 +5,7 @@
 
 # 应用程序信息
 APP_NAME = "七猫中文网书籍链接提取器"
-APP_VERSION = "1.0.0"
+APP_VERSION = "1.1.0"
 APP_DESCRIPTION = "专为视障用户设计的书籍链接提取工具"
 
 # 默认设置
